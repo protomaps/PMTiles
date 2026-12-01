@@ -181,7 +181,7 @@ Resources:
     Type: 'AWS::Lambda::Function'
     Properties:
       FunctionName: !Sub "${AWS::StackName}-LambdaFunction"
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       Architectures: [arm64]
       Role: !GetAtt LambdaExecutionRole.Arn
       Handler: index.handler

@@ -47,6 +47,20 @@ class TestReaderWriter(unittest.TestCase):
 
         reader = Reader(MemorySource(buf.getvalue()))
         self.assertEqual(reader.header()["clustered"], False)
+    
+    def test_roundtrip_empty(self):
+        buf = BytesIO()
+        writer = Writer(buf)
+        writer.finalize(
+            {
+                "tile_compression": Compression.UNKNOWN,
+                "tile_type": TileType.UNKNOWN,
+            },
+            {},
+        )
+
+        reader = Reader(MemorySource(buf.getvalue()))
+        self.assertEqual(len(list(all_tiles(reader.get_bytes))), 0)
 
     def test_all_tiles(self):
         buf = BytesIO()

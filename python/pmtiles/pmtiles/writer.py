@@ -59,8 +59,8 @@ def finalize_header(header, addressed_tiles_count, tile_entries, tile_contents_c
 
     tile_entries = sorted(tile_entries, key=lambda e: e.tile_id)
 
-    header["min_zoom"] = tileid_to_zxy(tile_entries[0].tile_id)[0]
-    header["max_zoom"] = tileid_to_zxy(tile_entries[-1].tile_id)[0]
+    header["min_zoom"] = tileid_to_zxy(tile_entries[0].tile_id)[0] if len(tile_entries) > 0 else 0
+    header["max_zoom"] = tileid_to_zxy(tile_entries[-1].tile_id)[0] if len(tile_entries) > 0 else 0
 
     root_bytes, leaves_bytes, num_leaves = optimize_directories(
         tile_entries, 16384 - 127

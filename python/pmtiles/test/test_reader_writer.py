@@ -48,6 +48,25 @@ class TestReaderWriter(unittest.TestCase):
         reader = Reader(MemorySource(buf.getvalue()))
         self.assertEqual(reader.header()["clustered"], False)
     
+    def test_max_zoom_of_run_across_zooms(self):
+        buf = BytesIO()
+        writer = Writer(buf)
+        for tileid in range(zxy_to_tileid(2, 0, 0)):
+            writer.write_tile(tileid, b"same")
+        writer.finalize(
+            {
+                "tile_compression": Compression.UNKNOWN,
+                "tile_type": TileType.UNKNOWN,
+            },
+            {},
+        )
+
+        reader = Reader(MemorySource(buf.getvalue()))
+        self.assertEqual(reader.header()["tile_entries_count"], 1)
+        self.assertEqual(reader.header()["min_zoom"], 0)
+        self.assertEqual(reader.header()["max_zoom"], 1)
+        self.assertEqual(reader.get(1, 1, 1), b"same")
+
     def test_roundtrip_empty(self):
         buf = BytesIO()
         writer = Writer(buf)

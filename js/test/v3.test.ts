@@ -249,6 +249,48 @@ describe("pmtiles v3", () => {
     });
   });
 
+  test("cache retries after a failed header fetch", async () => {
+    const source = new TestNodeFileSource(
+      "test/data/test_fixture_1.pmtiles",
+      "1"
+    );
+    const getBytes = source.getBytes;
+    const cache = new SharedPromiseCache();
+    source.getBytes = () => Promise.reject(new Error("network error"));
+    await assert.rejects(cache.getHeader(source));
+    source.getBytes = getBytes;
+    await cache.getHeader(source);
+  });
+
+  test("cache retries after a failed directory fetch", async () => {
+    const source = new TestNodeFileSource(
+      "test/data/test_fixture_1.pmtiles",
+      "1"
+    );
+    const getBytes = source.getBytes;
+    const header = await new SharedPromiseCache().getHeader(source);
+    const cache = new SharedPromiseCache();
+    source.getBytes = () => Promise.reject(new Error("network error"));
+    await assert.rejects(cache.getDirectory(source, 127, 25, header));
+    source.getBytes = getBytes;
+    await cache.getDirectory(source, 127, 25, header);
+  });
+
+  test("cache retries after a failed invalidate", async () => {
+    const source = new TestNodeFileSource(
+      "test/data/test_fixture_1.pmtiles",
+      "1"
+    );
+    const getBytes = source.getBytes;
+    const cache = new SharedPromiseCache();
+    source.getBytes = () => Promise.reject(new Error("network error"));
+    cache.invalidate(source);
+    await assert.rejects(cache.invalidations.get("1") as Promise<void>);
+    source.getBytes = getBytes;
+    cache.invalidate(source);
+    await cache.invalidations.get("1");
+  });
+
   test("cache getDirectory", async () => {
     const source = new TestNodeFileSource(
       "test/data/test_fixture_1.pmtiles",

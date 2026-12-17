@@ -5,7 +5,7 @@ import os
 import shutil
 import json
 from pmtiles.writer import Writer
-from pmtiles.reader import Reader, MemorySource
+from pmtiles.reader import Reader, MemorySource, MmapSource
 from pmtiles.convert import (
     pmtiles_to_mbtiles,
     pmtiles_to_dir,
@@ -98,6 +98,12 @@ class TestConvert(unittest.TestCase):
 
         mbtiles_to_pmtiles("test_tmp.mbtiles", "test_tmp_2.pmtiles", 3)
 
+        with open("test_tmp_2.pmtiles", "rb") as f:
+            roundtrip_metadata = Reader(MmapSource(f)).metadata()
+        self.assertEqual(roundtrip_metadata["vector_layers"], ['vector', 'layers'])
+        self.assertEqual(roundtrip_metadata["tilestats"], {'tile':'stats'})
+        self.assertNotIn("json", roundtrip_metadata)
+
         pmtiles_to_dir("test_tmp.pmtiles", "test_dir")
 
         disk_to_pmtiles("test_dir", "test_tmp_from_dir.pmtiles", maxzoom="auto", tile_format="pbz")
@@ -132,6 +138,9 @@ class TestConvert(unittest.TestCase):
         self.assertTrue("name" in json_metadata)
         self.assertTrue("format" in json_metadata)
         self.assertTrue("compression" in json_metadata)
+        self.assertEqual(json_metadata["vector_layers"], [{"abc": 123}])
+        self.assertEqual(json_metadata["tilestats"], {"def": 456})
+        self.assertNotIn("json", json_metadata)
 
     def test_mbtiles_missing_bounds_center(self):
         header, json_metadata = mbtiles_to_header_json(

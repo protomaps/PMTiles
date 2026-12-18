@@ -365,12 +365,7 @@ export class FetchSource implements Source {
       //biome-ignore lint: cf workers
       userAgent = (globalThis as any).navigator?.userAgent ?? "";
     }
-    const isWindows = userAgent.indexOf("Windows") > -1;
-    const isChromiumBased = /Chrome|Chromium|Edg|OPR|Brave/.test(userAgent);
-    this.chromeWindowsNoCache = false;
-    if (isWindows && isChromiumBased) {
-      this.chromeWindowsNoCache = true;
-    }
+    this.chromeWindowsNoCache = /Chrome|Chromium|Edg|OPR|Brave/.test(userAgent);
   }
 
   getKey() {

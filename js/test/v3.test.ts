@@ -278,6 +278,56 @@ describe("pmtiles v3", () => {
     }
   });
 
+  test("reuses the refreshed header when another archive fills the cache", async (t) => {
+    const cache = new SharedPromiseCache(3);
+    const source = new FetchSource("http://localhost:1337/example.pmtiles");
+    const archive = new PMTiles(source, cache);
+    mockServer.etag = "a";
+    await archive.getHeader();
+    mockServer.etag = "b";
+    const read = source.getBytes.bind(source);
+    const { mock } = t.mock.method(source, "getBytes");
+    mock.mockImplementationOnce(async (...args) => {
+      const header = await read(...args);
+      await cache.getHeader(
+        new FetchSource("http://localhost:1337/small.pmtiles")
+      );
+      return header;
+    }, 1);
+    assert.ok(await archive.getZxy(0, 0, 0));
+    assert.equal(mock.callCount(), 3);
+  });
+
+  test("recovers after a failed header refresh", async (t) => {
+    const source = new FetchSource("http://localhost:1337/example.pmtiles");
+    const archive = new PMTiles(source);
+    mockServer.etag = "a";
+    await archive.getHeader();
+    mockServer.etag = "b";
+    const { mock } = t.mock.method(source, "getBytes");
+    mock.mockImplementationOnce(async () => {
+      throw new Error("offline");
+    }, 1);
+    await assert.rejects(archive.getZxy(0, 0, 0), /offline/);
+    await archive.getHeader();
+    mockServer.etag = "c";
+    assert.ok(await archive.getZxy(0, 0, 0));
+  });
+
+  test("retries a failed directory read", async (t) => {
+    const source = new FetchSource("http://localhost:1337/small.pmtiles");
+    const header = await new PMTiles(source).getHeader();
+    const { rootDirectoryOffset: offset, rootDirectoryLength: length } = header;
+    const cache = new SharedPromiseCache();
+    const read = () => cache.getDirectory(source, offset, length, header);
+    const { mock } = t.mock.method(source, "getBytes");
+    mock.mockImplementationOnce(async () => {
+      throw new Error("offline");
+    });
+    await assert.rejects(read(), /offline/);
+    assert.ok((await read()).length);
+  });
+
   test("multiple sources in a single cache", async () => {
     const cache = new SharedPromiseCache();
     const source1 = new TestNodeFileSource(

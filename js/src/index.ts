@@ -794,9 +794,7 @@ export class SharedPromiseCache {
           this.prune();
         })
         .catch((e) => {
-          if (this.cache.get(cacheKey)?.data === p) {
-            this.cache.delete(cacheKey);
-          }
+          if (this.cache.get(cacheKey)?.data === p) this.cache.delete(cacheKey);
           reject(e);
         });
     });
@@ -856,29 +854,24 @@ export class SharedPromiseCache {
     this.trackSignal(cacheKey, pending, signal ?? new AbortController().signal);
     this.pendingFetches.set(cacheKey, pending);
 
-    const p = getDirectory(
-      source,
-      this.decompress,
-      offset,
-      length,
-      header,
-      ac.signal
-    );
+    const p = new Promise<Entry[]>((resolve, reject) => {
+      getDirectory(source, this.decompress, offset, length, header, ac.signal)
+        .finally(() => {
+          if (this.pendingFetches.get(cacheKey) === pending) {
+            this.pendingFetches.delete(cacheKey);
+          }
+        })
+        .then((directory) => {
+          resolve(directory);
+          this.prune();
+        })
+        .catch((e) => {
+          if (this.cache.get(cacheKey)?.data === p) this.cache.delete(cacheKey);
+          reject(e);
+        });
+    });
     this.cache.set(cacheKey, { lastUsed: this.counter++, data: p });
-    try {
-      const directory = await p;
-      this.prune();
-      return directory;
-    } catch (e) {
-      if (this.cache.get(cacheKey)?.data === p) {
-        this.cache.delete(cacheKey);
-      }
-      throw e;
-    } finally {
-      if (this.pendingFetches.get(cacheKey) === pending) {
-        this.pendingFetches.delete(cacheKey);
-      }
-    }
+    return p;
   }
 
   prune() {
@@ -886,6 +879,7 @@ export class SharedPromiseCache {
       let minUsed = Infinity;
       let minKey = undefined;
       this.cache.forEach((cacheValue: SharedPromiseCacheValue, key: string) => {
+        if (this.invalidations.has(key)) return;
         if (cacheValue.lastUsed < minUsed) {
           minUsed = cacheValue.lastUsed;
           minKey = key;
@@ -899,17 +893,23 @@ export class SharedPromiseCache {
 
   async invalidate(source: Source) {
     const key = source.getKey();
-    const pending = this.invalidations.get(key);
-    if (pending) return pending;
-
-    this.cache.delete(key);
-    const refresh = this.getHeader(source).then(() => undefined);
-    this.invalidations.set(key, refresh);
-    try {
-      await refresh;
-    } finally {
-      this.invalidations.delete(key);
+    if (this.invalidations.get(key)) {
+      return await this.invalidations.get(key);
     }
+    this.cache.delete(source.getKey());
+    const p = new Promise<void>((resolve, reject) => {
+      this.getHeader(source)
+        .then((h) => {
+          resolve();
+          this.invalidations.delete(key);
+        })
+        .catch((e) => {
+          this.invalidations.delete(key);
+          reject(e);
+        });
+    });
+    this.invalidations.set(key, p);
+    return p;
   }
 }
 

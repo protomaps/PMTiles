@@ -278,6 +278,48 @@ describe("pmtiles v3", () => {
     }
   });
 
+  test("recovers after a failed header refresh", async (t) => {
+    mockServer.reset();
+    mockServer.etag = "a";
+    const archive = new PMTiles("http://localhost:1337/example.pmtiles");
+    await archive.getHeader();
+    const fetch = t.mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(null, { status: 503 })
+    );
+    fetch.mock.mockImplementationOnce(
+      async () => new Response(null, { status: 206, headers: { etag: "b" } })
+    );
+    await assert.rejects(archive.getZxy(0, 0, 0), /503/);
+    fetch.mock.restore();
+    mockServer.etag = "b";
+    await archive.getHeader();
+    mockServer.etag = "c";
+    assert.ok(await archive.getZxy(0, 0, 0));
+  });
+
+  test("fetches a directory again after a failed read", async (t) => {
+    const source = new FetchSource("http://localhost:1337/small.pmtiles");
+    const header = await new PMTiles(source).getHeader();
+    const cache = new SharedPromiseCache();
+    const read = () =>
+      cache.getDirectory(
+        source,
+        header.rootDirectoryOffset,
+        header.rootDirectoryLength,
+        header
+      );
+    const fetch = t.mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(null, { status: 503 })
+    );
+    await assert.rejects(read(), /503/);
+    fetch.mock.restore();
+    assert.ok((await read()).length);
+  });
+
   test("multiple sources in a single cache", async () => {
     const cache = new SharedPromiseCache();
     const source1 = new TestNodeFileSource(

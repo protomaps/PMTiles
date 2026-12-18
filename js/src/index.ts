@@ -794,6 +794,9 @@ export class SharedPromiseCache {
           this.prune();
         })
         .catch((e) => {
+          if (this.cache.get(cacheKey)?.data === p) {
+            this.cache.delete(cacheKey);
+          }
           reject(e);
         });
     });
@@ -853,19 +856,29 @@ export class SharedPromiseCache {
     this.trackSignal(cacheKey, pending, signal ?? new AbortController().signal);
     this.pendingFetches.set(cacheKey, pending);
 
-    const p = new Promise<Entry[]>((resolve, reject) => {
-      getDirectory(source, this.decompress, offset, length, header, ac.signal)
-        .then((directory) => {
-          this.pendingFetches.delete(cacheKey);
-          resolve(directory);
-          this.prune();
-        })
-        .catch((e) => {
-          reject(e);
-        });
-    });
+    const p = getDirectory(
+      source,
+      this.decompress,
+      offset,
+      length,
+      header,
+      ac.signal
+    );
     this.cache.set(cacheKey, { lastUsed: this.counter++, data: p });
-    return p;
+    try {
+      const directory = await p;
+      this.prune();
+      return directory;
+    } catch (e) {
+      if (this.cache.get(cacheKey)?.data === p) {
+        this.cache.delete(cacheKey);
+      }
+      throw e;
+    } finally {
+      if (this.pendingFetches.get(cacheKey) === pending) {
+        this.pendingFetches.delete(cacheKey);
+      }
+    }
   }
 
   prune() {
@@ -886,21 +899,17 @@ export class SharedPromiseCache {
 
   async invalidate(source: Source) {
     const key = source.getKey();
-    if (this.invalidations.get(key)) {
-      return await this.invalidations.get(key);
+    const pending = this.invalidations.get(key);
+    if (pending) return pending;
+
+    this.cache.delete(key);
+    const refresh = this.getHeader(source).then(() => undefined);
+    this.invalidations.set(key, refresh);
+    try {
+      await refresh;
+    } finally {
+      this.invalidations.delete(key);
     }
-    this.cache.delete(source.getKey());
-    const p = new Promise<void>((resolve, reject) => {
-      this.getHeader(source)
-        .then((h) => {
-          resolve();
-          this.invalidations.delete(key);
-        })
-        .catch((e) => {
-          reject(e);
-        });
-    });
-    this.invalidations.set(key, p);
   }
 }
 
@@ -1014,7 +1023,7 @@ export class PMTiles {
       return await this.getZxyAttempt(z, x, y, signal);
     } catch (e) {
       if (e instanceof EtagMismatch) {
-        this.cache.invalidate(this.source);
+        await this.cache.invalidate(this.source);
         return await this.getZxyAttempt(z, x, y, signal);
       }
       throw e;
@@ -1047,7 +1056,7 @@ export class PMTiles {
       return await this.getMetadataAttempt();
     } catch (e) {
       if (e instanceof EtagMismatch) {
-        this.cache.invalidate(this.source);
+        await this.cache.invalidate(this.source);
         return await this.getMetadataAttempt();
       }
       throw e;

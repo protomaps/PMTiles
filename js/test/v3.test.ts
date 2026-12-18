@@ -1,6 +1,6 @@
 import fs from "fs";
 import assert from "node:assert";
-import { afterEach, beforeEach, describe, it, test } from "node:test";
+import { describe, it, test } from "node:test";
 import { mockServer } from "./utils";
 
 import {
@@ -382,31 +382,18 @@ describe("pmtiles v3", () => {
     assert.equal("2", tilejson.version);
   });
 
-  const originalUserAgent = navigator.userAgent;
-
-  describe("user agent", async () => {
-    beforeEach(() => {
-      Object.defineProperty(global, "navigator", {
-        value: { userAgent: "Windows Chrome" },
-        configurable: true,
-        writable: true,
-      });
-    });
-
-    afterEach(() => {
-      Object.defineProperty(global, "navigator", {
-        value: undefined,
-        configurable: true,
-        writable: true,
-      });
-    });
-
-    it("works around caching bug on chrome on windows", async () => {
+  for (const [userAgent, cache] of [
+    ["Windows Chrome", "no-store"],
+    ["Macintosh Chrome", "no-store"],
+    ["Linux Firefox", "default"],
+  ]) {
+    it(`selects the HTTP cache mode for ${userAgent}`, async (t) => {
+      t.mock.getter(navigator, "userAgent", () => userAgent);
       const p = new PMTiles("http://localhost:1337/example.pmtiles");
       await p.getZxy(0, 0, 0);
-      assert.equal("no-store", mockServer.lastCache);
+      assert.equal(mockServer.lastCache, cache);
     });
-  });
+  }
 });
 
 describe("FetchSource", () => {

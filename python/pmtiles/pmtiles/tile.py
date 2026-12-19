@@ -148,8 +148,10 @@ class TileType(Enum):
     MLT = 6
 
 
-def deserialize_directory(buf: Buffer) -> list[Entry]:
-    b_io = io.BytesIO(gzip.decompress(buf))
+def deserialize_directory(
+    buf: Buffer, compression: Compression = Compression.GZIP
+) -> list[Entry]:
+    b_io = io.BytesIO(buf if compression == Compression.NONE else gzip.decompress(buf))
     entries: list[Entry] = []
     num_entries = read_varint(b_io)
 

@@ -794,6 +794,7 @@ export class SharedPromiseCache {
           this.prune();
         })
         .catch((e) => {
+          this.cache.delete(cacheKey);
           reject(e);
         });
     });
@@ -861,6 +862,10 @@ export class SharedPromiseCache {
           this.prune();
         })
         .catch((e) => {
+          if (this.pendingFetches.get(cacheKey) === pending) {
+            this.pendingFetches.delete(cacheKey);
+            this.cache.delete(cacheKey);
+          }
           reject(e);
         });
     });
@@ -897,6 +902,7 @@ export class SharedPromiseCache {
           this.invalidations.delete(key);
         })
         .catch((e) => {
+          this.invalidations.delete(key);
           reject(e);
         });
     });

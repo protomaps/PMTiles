@@ -13,6 +13,14 @@ def mbtiles_to_header_json(mbtiles_metadata):
 
     header = {}
 
+    # MBTiles stores `vector_layers` and `tilestats` inside a JSON string in the `json` row;
+    # PMTiles metadata keeps them as top-level keys.
+    if "json" in mbtiles_metadata:
+        embedded = json.loads(mbtiles_metadata.pop("json"))
+        for key in ("vector_layers", "tilestats"):
+            if key in embedded:
+                mbtiles_metadata[key] = embedded[key]
+
     # MBTiles don't work well without zooms, so we expect them to be set.
     header["min_zoom"] = int(mbtiles_metadata["minzoom"])
     header["max_zoom"] = int(mbtiles_metadata["maxzoom"])

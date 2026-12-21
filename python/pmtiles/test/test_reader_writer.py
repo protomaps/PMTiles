@@ -1,9 +1,11 @@
+import gzip
 import unittest
 from io import BytesIO
 import time
 from pmtiles.writer import Writer
 from pmtiles.reader import all_tiles, Reader, MemorySource
 from pmtiles.tile import Compression, TileType, tileid_to_zxy, zxy_to_tileid
+from pmtiles.tile import serialize_header
 
 
 class TestReaderWriter(unittest.TestCase):
@@ -31,6 +33,33 @@ class TestReaderWriter(unittest.TestCase):
         self.assertEqual(reader.get(1, 0, 0), b"2")
         self.assertEqual(reader.get(2, 0, 0), b"3")
         self.assertEqual(reader.get(3, 0, 0), None)
+
+    def test_uncompressed_directories(self):
+        tile = gzip.compress(b"x")
+        # One entry per directory: count, tile ID, run length, length, offset + 1.
+        leaf = bytes([1, 0, 1, len(tile), 1])
+        root = bytes([1, 0, 0, len(leaf), 1])
+        metadata = b"{}"
+        leaf_offset = 127 + len(root) + len(metadata)
+        header = serialize_header({
+            "root_offset": 127,
+            "root_length": len(root),
+            "metadata_offset": 127 + len(root),
+            "metadata_length": len(metadata),
+            "leaf_directory_offset": leaf_offset,
+            "leaf_directory_length": len(leaf),
+            "tile_data_offset": leaf_offset + len(leaf),
+            "tile_data_length": len(tile),
+            "clustered": True,
+            "internal_compression": Compression.NONE,
+            "tile_compression": Compression.GZIP,
+            "tile_type": TileType.UNKNOWN,
+            "min_zoom": 0,
+            "max_zoom": 0,
+        })
+        source = MemorySource(header + root + metadata + leaf + tile)
+        self.assertEqual(Reader(source).get(0, 0, 0), tile)
+        self.assertEqual(list(all_tiles(source)), [((0, 0, 0), tile)])
 
     def test_roundtrip_unclustered(self):
         buf = BytesIO()

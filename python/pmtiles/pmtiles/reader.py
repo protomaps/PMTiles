@@ -47,7 +47,9 @@ class Reader:
         dir_offset = header["root_offset"]
         dir_length = header["root_length"]
         for depth in range(0, 4):  # max depth
-            directory = deserialize_directory(self.get_bytes(dir_offset, dir_length))
+            directory = deserialize_directory(
+                self.get_bytes(dir_offset, dir_length), header["internal_compression"]
+            )
             result = find_tile(directory, tile_id)
             if result:
                 if result.run_length == 0:
@@ -60,7 +62,9 @@ class Reader:
 
 
 def traverse(get_bytes, header, dir_offset, dir_length):
-    entries = deserialize_directory(get_bytes(dir_offset, dir_length))
+    entries = deserialize_directory(
+        get_bytes(dir_offset, dir_length), header["internal_compression"]
+    )
     for entry in entries:
         if entry.run_length > 0:
             for i in range(entry.run_length):

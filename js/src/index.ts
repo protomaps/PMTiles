@@ -794,6 +794,7 @@ export class SharedPromiseCache {
           this.prune();
         })
         .catch((e) => {
+          if (this.cache.get(cacheKey)?.data === p) this.cache.delete(cacheKey);
           reject(e);
         });
     });
@@ -855,12 +856,17 @@ export class SharedPromiseCache {
 
     const p = new Promise<Entry[]>((resolve, reject) => {
       getDirectory(source, this.decompress, offset, length, header, ac.signal)
+        .finally(() => {
+          if (this.pendingFetches.get(cacheKey) === pending) {
+            this.pendingFetches.delete(cacheKey);
+          }
+        })
         .then((directory) => {
-          this.pendingFetches.delete(cacheKey);
           resolve(directory);
           this.prune();
         })
         .catch((e) => {
+          if (this.cache.get(cacheKey)?.data === p) this.cache.delete(cacheKey);
           reject(e);
         });
     });
@@ -873,6 +879,7 @@ export class SharedPromiseCache {
       let minUsed = Infinity;
       let minKey = undefined;
       this.cache.forEach((cacheValue: SharedPromiseCacheValue, key: string) => {
+        if (this.invalidations.has(key)) return;
         if (cacheValue.lastUsed < minUsed) {
           minUsed = cacheValue.lastUsed;
           minKey = key;
@@ -897,10 +904,12 @@ export class SharedPromiseCache {
           this.invalidations.delete(key);
         })
         .catch((e) => {
+          this.invalidations.delete(key);
           reject(e);
         });
     });
     this.invalidations.set(key, p);
+    return p;
   }
 }
 
@@ -1014,7 +1023,7 @@ export class PMTiles {
       return await this.getZxyAttempt(z, x, y, signal);
     } catch (e) {
       if (e instanceof EtagMismatch) {
-        this.cache.invalidate(this.source);
+        await this.cache.invalidate(this.source);
         return await this.getZxyAttempt(z, x, y, signal);
       }
       throw e;
@@ -1047,7 +1056,7 @@ export class PMTiles {
       return await this.getMetadataAttempt();
     } catch (e) {
       if (e instanceof EtagMismatch) {
-        this.cache.invalidate(this.source);
+        await this.cache.invalidate(this.source);
         return await this.getMetadataAttempt();
       }
       throw e;

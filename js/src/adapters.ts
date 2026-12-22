@@ -67,7 +67,9 @@ export const leafletRasterLayer = (source: PMTiles, options: unknown) => {
         })
         .catch((e) => {
           if (e.name !== "AbortError") {
-            throw e;
+            el.style.display = "none";
+            el.cancel = undefined;
+            done(e, el);
           }
         });
       return el;

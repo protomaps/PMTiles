@@ -1,6 +1,6 @@
 import assert from "node:assert";
-import { describe, test } from "node:test";
-import { PMTiles, Protocol } from "../src";
+import { after, before, describe, test } from "node:test";
+import { PMTiles, Protocol, leafletRasterLayer } from "../src";
 import { mockServer } from "./utils";
 
 describe("Protocol", () => {
@@ -148,5 +148,46 @@ describe("Protocol", () => {
     abortController.abort();
 
     await assert.rejects(resultPromise, { name: "AbortError" });
+  });
+});
+
+describe("leafletRasterLayer", () => {
+  // biome-ignore lint: minimal stand-ins for the Leaflet and DOM globals
+  const globals = globalThis as any;
+
+  before(() => {
+    globals.L = {
+      GridLayer: {
+        extend: (props: object) =>
+          class {
+            constructor() {
+              Object.assign(this, props);
+            }
+          },
+      },
+    };
+    globals.document = { createElement: () => ({ style: {} }) };
+  });
+
+  after(() => {
+    globals.L = undefined;
+    globals.document = undefined;
+  });
+
+  test("passes tile request errors to Leaflet", async () => {
+    const source = new PMTiles("http://localhost:1337/example.pmtiles");
+    source.getZxy = async () => {
+      throw new Error("Bad response code: 500");
+    };
+    const layer = leafletRasterLayer(source, {});
+
+    const [error, tile] = await new Promise<[Error?, unknown?]>((resolve) => {
+      layer.createTile({ x: 0, y: 0, z: 0 }, (e?: Error, t?: unknown) =>
+        resolve([e, t])
+      );
+    });
+
+    assert.strictEqual(error?.message, "Bad response code: 500");
+    assert.ok(tile);
   });
 });

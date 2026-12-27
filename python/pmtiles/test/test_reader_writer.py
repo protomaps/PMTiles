@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock
 from io import BytesIO
 import time
 from pmtiles.writer import Writer
@@ -61,6 +62,20 @@ class TestReaderWriter(unittest.TestCase):
 
         reader = Reader(MemorySource(buf.getvalue()))
         self.assertEqual(len(list(all_tiles(reader.get_bytes))), 0)
+
+    def test_missing_tile_reads_directory_once(self):
+        buf = BytesIO()
+        writer = Writer(buf)
+        writer.write_tile(zxy_to_tileid(1, 0, 0), b"1")
+        writer.write_tile(zxy_to_tileid(1, 1, 0), b"2")
+        writer.finalize(
+            {"tile_compression": Compression.UNKNOWN, "tile_type": TileType.UNKNOWN},
+            {},
+        )
+
+        source = Mock(wraps=MemorySource(buf.getvalue()))
+        self.assertIsNone(Reader(source).get(1, 0, 1))
+        self.assertEqual(source.call_count, 2)  # header and root directory
 
     def test_all_tiles(self):
         buf = BytesIO()

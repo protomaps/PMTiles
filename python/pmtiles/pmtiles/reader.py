@@ -57,6 +57,8 @@ class Reader:
                     return self.get_bytes(
                         header["tile_data_offset"] + result.offset, result.length
                     )
+            else:
+                return None
 
 
 def traverse(get_bytes, header, dir_offset, dir_length):

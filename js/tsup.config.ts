@@ -15,14 +15,14 @@ const baseOptions: Options = {
 export default [
   defineConfig({
     ...baseOptions,
-    entry: ["src/index.ts"],
+    entry: { index: "src/index.ts", query: "src/query/index.ts" },
     outDir: "dist/cjs",
     format: "cjs",
     dts: true,
   }),
   defineConfig({
     ...baseOptions,
-    entry: ["src/index.ts"],
+    entry: { index: "src/index.ts", query: "src/query/index.ts" },
     outDir: "dist/esm",
     format: "esm",
     dts: true,

@@ -17,6 +17,16 @@
         "types": "./dist/cjs/index.d.cts",
         "default": "./dist/cjs/index.cjs"
       }
+    },
+    "./query": {
+      "import": {
+        "types": "./dist/esm/query.d.ts",
+        "default": "./dist/esm/query.js"
+      },
+      "require": {
+        "types": "./dist/cjs/query.d.cts",
+        "default": "./dist/cjs/query.cjs"
+      }
     }
   },
   "source": "index.ts",
@@ -36,9 +46,11 @@
   "license": "BSD-3-Clause",
   "devDependencies": {
     "@biomejs/biome": "^1.5.3",
+    "@mapbox/vector-tile": "^3.0.0",
     "@types/leaflet": "^1.9.8",
     "@types/node": "^20.19.26",
     "msw": "^2.5.0",
+    "pbf": "^5.2.1",
     "tsup": "^8.4.0",
     "tsx": "^4.19.3",
     "typedoc": "^0.25.7",
@@ -46,5 +58,17 @@
   },
   "dependencies": {
     "fflate": "^0.8.4"
+  },
+  "peerDependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
+    "pbf": "^5.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@mapbox/vector-tile": {
+      "optional": true
+    },
+    "pbf": {
+      "optional": true
+    }
   }
 }

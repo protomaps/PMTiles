@@ -153,3 +153,98 @@ class TestConvert(unittest.TestCase):
         self.assertEqual(header["center_lon_e7"], 0)
         self.assertEqual(header["center_lat_e7"], 0)
         self.assertEqual(header["center_zoom"], 1)
+
+    def test_mbtiles_jpg_format(self):
+        header, _ = mbtiles_to_header_json(
+            {"format": "jpg", "minzoom": "0", "maxzoom": "1"}
+        )
+        self.assertEqual(header["tile_type"], TileType.JPEG)
+        header, _ = mbtiles_to_header_json(
+            {"format": "jpeg", "minzoom": "0", "maxzoom": "1"}
+        )
+        self.assertEqual(header["tile_type"], TileType.JPEG)
+
+    def test_mbtiles_json_metadata_merged(self):
+        header, json_metadata = mbtiles_to_header_json(
+            {
+                "name": "test_name",
+                "format": "pbf",
+                "minzoom": "1",
+                "maxzoom": "2",
+                "json": '{"vector_layers":[{"abc":123}],"tilestats":{"def":456}}',
+            }
+        )
+        self.assertEqual(json_metadata["vector_layers"], [{"abc": 123}])
+        self.assertEqual(json_metadata["tilestats"], {"def": 456})
+        self.assertFalse("json" in json_metadata)
+        self.assertEqual(json_metadata["name"], "test_name")
+
+    def test_mbtiles_json_metadata_invalid(self):
+        for value in ["{not json", "[1,2]", '"text"']:
+            header, json_metadata = mbtiles_to_header_json(
+                {"format": "pbf", "minzoom": "1", "maxzoom": "2", "json": value}
+            )
+            self.assertEqual(header["tile_type"], TileType.MVT)
+            self.assertEqual(json_metadata["json"], value)
+
+    def write_mbtiles(self, path, metadata):
+        conn = sqlite3.connect(path)
+        cursor = conn.cursor()
+        cursor.execute("CREATE TABLE metadata (name text, value text);")
+        cursor.execute(
+            "CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob);"
+        )
+        for k, v in metadata.items():
+            cursor.execute("INSERT INTO metadata VALUES(?,?)", (k, v))
+        cursor.execute("INSERT INTO tiles VALUES(0,0,0,?)", (b"0",))
+        cursor.execute("INSERT INTO tiles VALUES(1,0,0,?)", (b"1",))
+        cursor.execute("INSERT INTO tiles VALUES(2,0,0,?)", (b"2",))
+        conn.commit()
+        conn.close()
+
+    def read_pmtiles(self, path):
+        with open(path, "rb") as f:
+            reader = Reader(MemorySource(f.read()))
+            return reader.header(), reader.metadata()
+
+    def test_mbtiles_file_jpg(self):
+        self.write_mbtiles(
+            "test_tmp.mbtiles",
+            {"name": "test_name", "format": "jpg", "minzoom": "0", "maxzoom": "2"},
+        )
+        mbtiles_to_pmtiles("test_tmp.mbtiles", "test_tmp.pmtiles", None)
+        header, metadata = self.read_pmtiles("test_tmp.pmtiles")
+        self.assertEqual(header["tile_type"], TileType.JPEG)
+        self.assertEqual(metadata["format"], "jpg")
+
+    def test_mbtiles_file_vector_layers_roundtrip(self):
+        vector_layers = [{"id": "water", "fields": {"name": "String"}}]
+        tilestats = {"layerCount": 1, "layers": [{"layer": "water"}]}
+        self.write_mbtiles(
+            "test_tmp.mbtiles",
+            {
+                "name": "test_name",
+                "format": "pbf",
+                "minzoom": "0",
+                "maxzoom": "2",
+                "json": json.dumps(
+                    {"vector_layers": vector_layers, "tilestats": tilestats}
+                ),
+            },
+        )
+        mbtiles_to_pmtiles("test_tmp.mbtiles", "test_tmp.pmtiles", 1)
+        header, metadata = self.read_pmtiles("test_tmp.pmtiles")
+        self.assertEqual(metadata["vector_layers"], vector_layers)
+        self.assertEqual(metadata["tilestats"], tilestats)
+        self.assertFalse("json" in metadata)
+        self.assertEqual(header["max_zoom"], 1)
+        self.assertEqual(metadata["maxzoom"], 1)
+
+        pmtiles_to_mbtiles("test_tmp.pmtiles", "test_tmp_2.mbtiles")
+        conn = sqlite3.connect("test_tmp_2.mbtiles")
+        cursor = conn.cursor()
+        res = cursor.execute("SELECT value from metadata where name = 'json'")
+        json_metadata = json.loads(res.fetchone()[0])
+        conn.close()
+        self.assertEqual(json_metadata["vector_layers"], vector_layers)
+        self.assertEqual(json_metadata["tilestats"], tilestats)

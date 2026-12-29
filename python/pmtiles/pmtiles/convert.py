@@ -49,7 +49,7 @@ def mbtiles_to_header_json(mbtiles_metadata):
         header["tile_type"] = TileType.MVT
     elif tile_format == "png":
         header["tile_type"] = TileType.PNG
-    elif tile_format == "jpeg":
+    elif tile_format == "jpg" or tile_format == "jpeg":
         header["tile_type"] = TileType.JPEG
     elif tile_format == "webp":
         header["tile_type"] = TileType.WEBP
@@ -62,6 +62,18 @@ def mbtiles_to_header_json(mbtiles_metadata):
         header["tile_compression"] = Compression.GZIP
     else:
         header["tile_compression"] = Compression.NONE
+
+    # MBTiles stores vector_layers and tilestats as text in the "json" row.
+    # Merge its keys into the metadata as JSON values, as go-pmtiles does.
+    # The dict is updated in place because callers modify it after this call.
+    if "json" in mbtiles_metadata:
+        try:
+            parsed = json.loads(mbtiles_metadata["json"])
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, dict):
+            del mbtiles_metadata["json"]
+            mbtiles_metadata.update(parsed)
 
     return header, mbtiles_metadata
 

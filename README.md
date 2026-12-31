@@ -12,7 +12,7 @@ PMTiles is a single-file archive format for tiled data. A PMTiles archive can be
 * [Protomaps Blog: Dynamic Maps, Static Storage](http://protomaps.com/blog/dynamic-maps-static-storage)
 
 * [PMTiles Viewer](https://pmtiles.io) - inspect and preview PMTiles local or remote PMTiles archives.
-    * Archives on cloud storage may require CORS for the origin `https://protomaps.github.io`
+    * Archives on cloud storage may require CORS for the origin `https://pmtiles.io`
 
 * [Vector Tiles Example (US Zip Codes)](https://pmtiles.io/?url=https%3A%2F%2Fr2-public.protomaps.com%2Fprotomaps-sample-datasets%2Fcb_2018_us_zcta510_500k.pmtiles)
 

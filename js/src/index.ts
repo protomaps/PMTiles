@@ -166,20 +166,44 @@ export enum Compression {
  */
 export type DecompressFunc = (
   buf: ArrayBuffer,
-  compression: Compression
+  compression: Compression,
+  maxSize?: number
 ) => Promise<ArrayBuffer>;
+
+const DEFAULT_MAX_DIRECTORY_SIZE = 16 * 1024 * 1024;
+const DEFAULT_MAX_DIRECTORY_ENTRIES = 1_000_000;
+
+/**
+ * Limits applied when decoding root and leaf directories.
+ */
+export interface DirectoryLimits {
+  maxDirectorySize?: number;
+  maxDirectoryEntries?: number;
+}
 
 async function defaultDecompress(
   buf: ArrayBuffer,
-  compression: Compression
+  compression: Compression,
+  maxSize?: number
 ): Promise<ArrayBuffer> {
   if (compression === Compression.None || compression === Compression.Unknown) {
+    if (maxSize !== undefined && buf.byteLength > maxSize) {
+      throw new Error(
+        `Decompressed directory exceeds maximum size of ${maxSize} bytes`
+      );
+    }
     return buf;
   }
   if (compression === Compression.Gzip) {
     // biome-ignore lint: needed to detect DecompressionStream in browser+node+cloudflare workers
     if (typeof (globalThis as any).DecompressionStream === "undefined") {
-      return decompressSync(new Uint8Array(buf));
+      const out = decompressSync(new Uint8Array(buf));
+      if (maxSize !== undefined && out.byteLength > maxSize) {
+        throw new Error(
+          `Decompressed directory exceeds maximum size of ${maxSize} bytes`
+        );
+      }
+      return out.buffer;
     }
     const stream = new Response(buf).body;
     if (!stream) {
@@ -189,7 +213,31 @@ async function defaultDecompress(
       // biome-ignore lint: needed to detect DecompressionStream in browser+node+cloudflare workers
       new (globalThis as any).DecompressionStream("gzip")
     );
-    return new Response(result).arrayBuffer();
+    if (maxSize === undefined) {
+      return new Response(result).arrayBuffer();
+    }
+    const reader = result.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxSize) {
+        reader.cancel().catch(() => {});
+        throw new Error(
+          `Decompressed directory exceeds maximum size of ${maxSize} bytes`
+        );
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out.buffer;
   }
   throw new Error("Compression method not supported");
 }
@@ -525,9 +573,17 @@ export function bytesToHeader(bytes: ArrayBuffer, etag?: string): Header {
   };
 }
 
-function deserializeIndex(buffer: ArrayBuffer): Entry[] {
+function deserializeIndex(
+  buffer: ArrayBuffer,
+  maxEntries = DEFAULT_MAX_DIRECTORY_ENTRIES
+): Entry[] {
   const p = { buf: new Uint8Array(buffer), pos: 0 };
   const numEntries = readVarint(p);
+  if (numEntries > maxEntries) {
+    throw new Error(
+      `Directory has ${numEntries} entries, exceeding the maximum of ${maxEntries}`
+    );
+  }
 
   const entries: Entry[] = [];
 
@@ -579,9 +635,26 @@ export interface Cache {
   invalidate: (source: Source) => Promise<void>;
 }
 
+async function decompressDirectory(
+  decompress: DecompressFunc,
+  buf: ArrayBuffer,
+  compression: Compression,
+  maxSize: number
+): Promise<ArrayBuffer> {
+  const data = await decompress(buf, compression, maxSize);
+  if (data.byteLength > maxSize) {
+    throw new Error(
+      `Decompressed directory exceeds maximum size of ${maxSize} bytes`
+    );
+  }
+  return data;
+}
+
 async function getHeaderAndRoot(
   source: Source,
-  decompress: DecompressFunc
+  decompress: DecompressFunc,
+  maxDirectorySize = DEFAULT_MAX_DIRECTORY_SIZE,
+  maxDirectoryEntries = DEFAULT_MAX_DIRECTORY_ENTRIES
 ): Promise<[Header, [string, number, Entry[] | ArrayBuffer]?]> {
   const resp = await source.getBytes(0, 16384);
 
@@ -605,7 +678,13 @@ async function getHeaderAndRoot(
   }|${header.rootDirectoryLength}`;
 
   const rootDir = deserializeIndex(
-    await decompress(rootDirData, header.internalCompression)
+    await decompressDirectory(
+      decompress,
+      rootDirData,
+      header.internalCompression,
+      maxDirectorySize
+    ),
+    maxDirectoryEntries
   );
   return [header, [dirKey, rootDir.length, rootDir]];
 }
@@ -616,11 +695,18 @@ async function getDirectory(
   offset: number,
   length: number,
   header: Header,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  maxDirectorySize = DEFAULT_MAX_DIRECTORY_SIZE,
+  maxDirectoryEntries = DEFAULT_MAX_DIRECTORY_ENTRIES
 ): Promise<Entry[]> {
   const resp = await source.getBytes(offset, length, signal, header.etag);
-  const data = await decompress(resp.data, header.internalCompression);
-  const directory = deserializeIndex(data);
+  const data = await decompressDirectory(
+    decompress,
+    resp.data,
+    header.internalCompression,
+    maxDirectorySize
+  );
+  const directory = deserializeIndex(data, maxDirectoryEntries);
   if (directory.length === 0) {
     throw new Error("Empty directory is invalid");
   }
@@ -643,16 +729,23 @@ interface ResolvedValue {
 export class ResolvedValueCache {
   cache: Map<string, ResolvedValue>;
   maxCacheEntries: number;
+  maxDirectorySize: number;
+  maxDirectoryEntries: number;
   counter: number;
   decompress: DecompressFunc;
 
   constructor(
     maxCacheEntries = 100,
     prefetch = true, // deprecated
-    decompress: DecompressFunc = defaultDecompress
+    decompress: DecompressFunc = defaultDecompress,
+    directoryLimits?: DirectoryLimits
   ) {
     this.cache = new Map<string, ResolvedValue>();
     this.maxCacheEntries = maxCacheEntries;
+    this.maxDirectorySize =
+      directoryLimits?.maxDirectorySize ?? DEFAULT_MAX_DIRECTORY_SIZE;
+    this.maxDirectoryEntries =
+      directoryLimits?.maxDirectoryEntries ?? DEFAULT_MAX_DIRECTORY_ENTRIES;
     this.counter = 1;
     this.decompress = decompress;
   }
@@ -666,7 +759,12 @@ export class ResolvedValueCache {
       return data as Header;
     }
 
-    const res = await getHeaderAndRoot(source, this.decompress);
+    const res = await getHeaderAndRoot(
+      source,
+      this.decompress,
+      this.maxDirectorySize,
+      this.maxDirectoryEntries
+    );
     if (res[1]) {
       this.cache.set(res[1][0], {
         lastUsed: this.counter++,
@@ -705,7 +803,9 @@ export class ResolvedValueCache {
       offset,
       length,
       header,
-      signal
+      signal,
+      this.maxDirectorySize,
+      this.maxDirectoryEntries
     );
     this.cache.set(cacheKey, {
       lastUsed: this.counter++,
@@ -756,18 +856,25 @@ export class SharedPromiseCache {
   invalidations: Map<string, Promise<void>>;
   pendingFetches: Map<string, PendingFetch>;
   maxCacheEntries: number;
+  maxDirectorySize: number;
+  maxDirectoryEntries: number;
   counter: number;
   decompress: DecompressFunc;
 
   constructor(
     maxCacheEntries = 100,
     prefetch = true, // deprecated
-    decompress: DecompressFunc = defaultDecompress
+    decompress: DecompressFunc = defaultDecompress,
+    directoryLimits?: DirectoryLimits
   ) {
     this.cache = new Map<string, SharedPromiseCacheValue>();
     this.invalidations = new Map<string, Promise<void>>();
     this.pendingFetches = new Map<string, PendingFetch>();
     this.maxCacheEntries = maxCacheEntries;
+    this.maxDirectorySize =
+      directoryLimits?.maxDirectorySize ?? DEFAULT_MAX_DIRECTORY_SIZE;
+    this.maxDirectoryEntries =
+      directoryLimits?.maxDirectoryEntries ?? DEFAULT_MAX_DIRECTORY_ENTRIES;
     this.counter = 1;
     this.decompress = decompress;
   }
@@ -782,7 +889,12 @@ export class SharedPromiseCache {
     }
 
     const p = new Promise<Header>((resolve, reject) => {
-      getHeaderAndRoot(source, this.decompress)
+      getHeaderAndRoot(
+        source,
+        this.decompress,
+        this.maxDirectorySize,
+        this.maxDirectoryEntries
+      )
         .then((res) => {
           if (res[1]) {
             this.cache.set(res[1][0], {
@@ -854,7 +966,16 @@ export class SharedPromiseCache {
     this.pendingFetches.set(cacheKey, pending);
 
     const p = new Promise<Entry[]>((resolve, reject) => {
-      getDirectory(source, this.decompress, offset, length, header, ac.signal)
+      getDirectory(
+        source,
+        this.decompress,
+        offset,
+        length,
+        header,
+        ac.signal,
+        this.maxDirectorySize,
+        this.maxDirectoryEntries
+      )
         .then((directory) => {
           this.pendingFetches.delete(cacheKey);
           resolve(directory);
@@ -920,7 +1041,8 @@ export class PMTiles {
   constructor(
     source: Source | string,
     cache?: Cache,
-    decompress?: DecompressFunc
+    decompress?: DecompressFunc,
+    directoryLimits?: DirectoryLimits
   ) {
     if (typeof source === "string") {
       this.source = new FetchSource(source);
@@ -935,7 +1057,12 @@ export class PMTiles {
     if (cache) {
       this.cache = cache;
     } else {
-      this.cache = new SharedPromiseCache();
+      this.cache = new SharedPromiseCache(
+        100,
+        true,
+        this.decompress,
+        directoryLimits
+      );
     }
   }
 

@@ -1,6 +1,7 @@
 import fs from "fs";
 import assert from "node:assert";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
+import { gzipSync } from "fflate";
 import { mockServer } from "./utils";
 
 import {
@@ -247,6 +248,128 @@ describe("pmtiles v3", () => {
     assert.rejects(async () => {
       await cache.getHeader(source);
     });
+  });
+
+  function varint(value: number): Buffer {
+    const bytes: number[] = [];
+    let n = value;
+    do {
+      let b = n % 128;
+      n = Math.floor(n / 128);
+      if (n) b |= 128;
+      bytes.push(b);
+    } while (n);
+    return Buffer.from(bytes);
+  }
+
+  function makeArchive(
+    root: Buffer,
+    leaf?: Buffer,
+    compression = 1
+  ): { source: Source; rootOffset: number; leafOffset: number } {
+    const encodedRoot = compression === 2 ? Buffer.from(gzipSync(root)) : root;
+    const encodedLeaf = leaf
+      ? compression === 2
+        ? Buffer.from(gzipSync(leaf))
+        : leaf
+      : undefined;
+    const head = Buffer.alloc(127);
+    head.write("PMTiles", 0);
+    head[7] = 3;
+    const u64 = (off: number, v: number) => {
+      head.writeUInt32LE(v >>> 0, off);
+      head.writeUInt32LE(Math.floor(v / 4294967296), off + 4);
+    };
+    const metadata = Buffer.from("{}");
+    const metadataOffset =
+      127 + encodedRoot.length + (encodedLeaf?.length ?? 0);
+    const tileDataOffset = metadataOffset + metadata.length;
+    u64(8, 127);
+    u64(16, encodedRoot.length);
+    u64(24, metadataOffset);
+    u64(32, metadata.length);
+    u64(40, encodedLeaf ? 127 + encodedRoot.length : 0);
+    u64(48, encodedLeaf?.length ?? 0);
+    u64(56, tileDataOffset);
+    u64(64, 0);
+    head[96] = 1;
+    head[97] = compression;
+    head[98] = 1;
+    head[99] = 1;
+    const archive = Buffer.concat([
+      head,
+      encodedRoot,
+      encodedLeaf ?? Buffer.alloc(0),
+      metadata,
+    ]);
+    const source: Source = {
+      getKey: () => "memory",
+      getBytes: async (off: number, len: number) => ({
+        data: archive.buffer.slice(
+          archive.byteOffset + off,
+          archive.byteOffset + off + len
+        ),
+      }),
+    };
+    return { source, rootOffset: 127, leafOffset: 127 + encodedRoot.length };
+  }
+
+  function serializeDirectory(entries: number[][]): Buffer {
+    const parts = [varint(entries.length)];
+    let lastId = 0;
+    for (const e of entries) {
+      parts.push(varint(e[0] - lastId));
+      lastId = e[0];
+    }
+    for (const e of entries) parts.push(varint(e[1]));
+    for (const e of entries) parts.push(varint(e[2]));
+    for (const e of entries) parts.push(varint(e[3]));
+    return Buffer.concat(parts);
+  }
+
+  test("rejects root directory with too many entries", async () => {
+    const n = 1_000_001;
+    const dir = Buffer.concat([
+      varint(n),
+      Buffer.alloc(n, 1),
+      Buffer.alloc(n, 1),
+      Buffer.alloc(n, 1),
+      Buffer.alloc(n, 0),
+    ]);
+    const { source } = makeArchive(dir);
+    await assert.rejects(async () => {
+      await new PMTiles(source).getHeader();
+    }, /exceeding the maximum/);
+  });
+
+  test("rejects decompressed directory exceeding size limit", async () => {
+    const dir = serializeDirectory([
+      [0, 1, 1, 1],
+      [1, 1, 1, 1],
+      [2, 1, 1, 1],
+    ]);
+    const { source } = makeArchive(dir, undefined, 2);
+    await assert.rejects(async () => {
+      await new PMTiles(source, undefined, undefined, {
+        maxDirectorySize: 5,
+      }).getHeader();
+    }, /exceeds maximum size/);
+  });
+
+  test("applies directory entry limit to leaf directories", async () => {
+    const leaf = serializeDirectory([
+      [0, 1, 1, 1],
+      [1, 1, 1, 1],
+      [2, 1, 1, 1],
+    ]);
+    const root = serializeDirectory([[0, 0, leaf.length, 1]]);
+    const { source } = makeArchive(root, leaf);
+    const p = new PMTiles(source, undefined, undefined, {
+      maxDirectoryEntries: 2,
+    });
+    await assert.rejects(async () => {
+      await p.getZxy(0, 0, 0);
+    }, /exceeding the maximum/);
   });
 
   test("cache getDirectory", async () => {
